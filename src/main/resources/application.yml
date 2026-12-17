@@ -1,0 +1,26 @@
+server:
+  port: 8080
+  max-http-request-header-size: 64KB
+
+spring:
+  application:
+    name: bst-transferencias-internas
+
+springdoc:
+  api-docs:
+    path: /v3/api-docs
+  swagger-ui:
+    path: /swagger-ui.html
+    operations-sorter: method
+    tags-sorter: alpha
+    try-it-out-enabled: true
+    display-request-duration: true
+
+bst:
+  transferencias:
+    vigencia-precalculo-minutos: 5
+    otp-valido-demo: "123456"
+
+logging:
+  level:
+    com.banco.bst: INFO
