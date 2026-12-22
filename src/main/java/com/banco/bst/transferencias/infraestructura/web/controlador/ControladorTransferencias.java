@@ -26,6 +26,8 @@ import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -35,11 +37,18 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.regex.Pattern;
+
 @RestController
 @RequestMapping("/api/v1/transferencias")
 @Tag(name = "Transferencias Internas", description = "Endpoints de precálculo, confirmación y consulta de transferencias internas BST")
 @SecurityRequirement(name = ConfiguracionOpenApi.ESQUEMA_AUTENTICACION_BEARER)
 public class ControladorTransferencias {
+
+    private static final Logger log = LoggerFactory.getLogger(ControladorTransferencias.class);
+    private static final Pattern PATRON_CLAVE_IDEMPOTENCIA = Pattern.compile("^[A-Za-z0-9._-]{8,64}$");
+    public static final String ENCABEZADO_IDEMPOTENCY_KEY = "Idempotency-Key";
+    public static final String ENCABEZADO_REINTENTO_IDEMPOTENTE = "X-Reintento-Idempotente";
 
     private final CasoUsoPrecalcularTransferencia casoUsoPrecalcular;
     private final CasoUsoConfirmarTransferencia casoUsoConfirmar;
@@ -112,6 +121,9 @@ public class ControladorTransferencias {
                                               "comision": 0.00,
                                               "totalDebitar": 1500.00,
                                               "moneda": "BOB",
+                                              "monedaDestino": "BOB",
+                                              "tipoCambio": 1.00,
+                                              "montoAcreditar": 1500.00,
                                               "glosa": "Pago de alquiler marzo",
                                               "saldoDisponibleAntes": 25000.00,
                                               "saldoProyectadoDespues": 23500.00,
@@ -157,22 +169,7 @@ public class ControladorTransferencias {
                 )
         );
 
-        return ResponseEntity.ok(new RespuestaPrecalculoTransferencia(
-                resultado.idPrecalculo(),
-                resultado.cuentaOrigen(),
-                resultado.cuentaDestino(),
-                resultado.nombreTitularDestino(),
-                resultado.monto(),
-                resultado.comision(),
-                resultado.totalDebitar(),
-                resultado.moneda(),
-                resultado.glosa(),
-                resultado.saldoDisponibleAntes(),
-                resultado.saldoProyectadoDespues(),
-                resultado.creadoEn(),
-                resultado.expiraEn(),
-                resultado.estado()
-        ));
+        return ResponseEntity.ok(RespuestaPrecalculoTransferencia.desde(resultado));
     }
 
     @PostMapping("/confirmacion")
@@ -218,6 +215,9 @@ public class ControladorTransferencias {
                                               "comision": 0.00,
                                               "totalDebitar": 1500.00,
                                               "moneda": "BOB",
+                                              "monedaDestino": "BOB",
+                                              "tipoCambio": 1.00,
+                                              "montoAcreditar": 1500.00,
                                               "glosa": "Pago de alquiler marzo",
                                               "ejecutadoEn": "2026-12-17T14:41:10Z",
                                               "saldoOrigenPosterior": 23500.00,
@@ -254,10 +254,17 @@ public class ControladorTransferencias {
             @Valid @RequestBody SolicitudConfirmacionTransferencia solicitud,
             HttpServletRequest solicitudHttp
     ) {
-        if (claveIdempotencia == null || claveIdempotencia.isBlank()) {
+        String claveNormalizada = claveIdempotencia == null ? "" : claveIdempotencia.trim();
+        if (claveNormalizada.isEmpty()) {
             throw new ReglaNegocioExcepcion(
                     "CLAVE_IDEMPOTENCIA_INVALIDA",
                     "El encabezado Idempotency-Key no puede estar vacío."
+            );
+        }
+        if (!PATRON_CLAVE_IDEMPOTENCIA.matcher(claveNormalizada).matches()) {
+            throw new ReglaNegocioExcepcion(
+                    "CLAVE_IDEMPOTENCIA_INVALIDA",
+                    "El encabezado Idempotency-Key debe tener entre 8 y 64 caracteres alfanuméricos, puntos o guiones (se recomienda UUID v4)."
             );
         }
 
@@ -270,11 +277,21 @@ public class ControladorTransferencias {
                         idUsuarioAutenticado,
                         solicitud.idPrecalculo(),
                         solicitud.codigoOtp(),
-                        claveIdempotencia.trim()
+                        claveNormalizada
                 )
         );
 
-        return ResponseEntity.ok(convertirARespuesta(resultado));
+        log.info("Confirmación de transferencia procesada [idCorrelacion={}, usuario={}, claveIdempotencia={}, idTransferencia={}, reintentoIdempotente={}]",
+                solicitudHttp.getAttribute(FiltroSeguridadSimulada.ATRIBUTO_ID_CORRELACION),
+                idUsuarioAutenticado,
+                claveNormalizada,
+                resultado.idTransferencia(),
+                resultado.reintentoIdempotente());
+
+        return ResponseEntity.ok()
+                .header(ENCABEZADO_IDEMPOTENCY_KEY, claveNormalizada)
+                .header(ENCABEZADO_REINTENTO_IDEMPOTENTE, Boolean.toString(resultado.reintentoIdempotente()))
+                .body(RespuestaConfirmacionTransferencia.desde(resultado));
     }
 
     @GetMapping("/{idTransferencia}")
@@ -303,26 +320,6 @@ public class ControladorTransferencias {
                 idTransferencia,
                 idUsuarioAutenticado
         );
-        return ResponseEntity.ok(convertirARespuesta(resultado));
-    }
-
-    private RespuestaConfirmacionTransferencia convertirARespuesta(ResultadoConfirmacionTransferencia resultado) {
-        return new RespuestaConfirmacionTransferencia(
-                resultado.idTransferencia(),
-                resultado.numeroComprobante(),
-                resultado.idPrecalculo(),
-                resultado.estado(),
-                resultado.cuentaOrigen(),
-                resultado.cuentaDestino(),
-                resultado.nombreTitularDestino(),
-                resultado.monto(),
-                resultado.comision(),
-                resultado.totalDebitar(),
-                resultado.moneda(),
-                resultado.glosa(),
-                resultado.ejecutadoEn(),
-                resultado.saldoOrigenPosterior(),
-                resultado.reintentoIdempotente()
-        );
+        return ResponseEntity.ok(RespuestaConfirmacionTransferencia.desde(resultado));
     }
 }

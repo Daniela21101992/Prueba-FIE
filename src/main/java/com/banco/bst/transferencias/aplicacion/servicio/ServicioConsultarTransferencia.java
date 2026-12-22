@@ -62,23 +62,7 @@ public class ServicioConsultarTransferencia implements CasoUsoConsultarTransfere
             );
         }
 
-        return new ResultadoConfirmacionTransferencia(
-                transferencia.getIdTransferencia(),
-                transferencia.getNumeroComprobante(),
-                transferencia.getIdPrecalculo(),
-                transferencia.getEstado(),
-                transferencia.getCuentaOrigen(),
-                transferencia.getCuentaDestino(),
-                transferencia.getNombreTitularDestino(),
-                transferencia.getMonto().getMonto(),
-                transferencia.getComision().getMonto(),
-                transferencia.getTotalDebitar().getMonto(),
-                transferencia.getMonto().getMoneda(),
-                transferencia.getGlosa(),
-                transferencia.getEjecutadoEn(),
-                transferencia.getSaldoOrigenPosterior().getMonto(),
-                false
-        );
+        return ResultadoConfirmacionTransferencia.desde(transferencia, false);
     }
 }
 

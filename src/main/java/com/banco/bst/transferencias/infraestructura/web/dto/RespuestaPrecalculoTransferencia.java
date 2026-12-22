@@ -1,5 +1,6 @@
 package com.banco.bst.transferencias.infraestructura.web.dto;
 
+import com.banco.bst.transferencias.aplicacion.dto.ResultadoPrecalculoTransferencia;
 import com.banco.bst.transferencias.dominio.modelo.EstadoPrecalculo;
 import com.banco.bst.transferencias.dominio.modelo.Moneda;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -31,8 +32,17 @@ public record RespuestaPrecalculoTransferencia(
         @Schema(description = "Monto total a debitar (monto + comisión)", example = "1500.00")
         BigDecimal totalDebitar,
 
-        @Schema(description = "Moneda de la operación", example = "BOB")
+        @Schema(description = "Moneda de la cuenta de origen", example = "USD")
         Moneda moneda,
+
+        @Schema(description = "Moneda de la cuenta de destino", example = "BOB")
+        Moneda monedaDestino,
+
+        @Schema(description = "Tipo de cambio aplicado (1.00 si ambas cuentas tienen la misma moneda)", example = "6.86")
+        BigDecimal tipoCambio,
+
+        @Schema(description = "Monto convertido a acreditar en la cuenta de destino", example = "686.00")
+        BigDecimal montoAcreditar,
 
         @Schema(description = "Glosa o concepto", example = "Pago de alquiler marzo")
         String glosa,
@@ -52,5 +62,27 @@ public record RespuestaPrecalculoTransferencia(
         @Schema(description = "Estado del precálculo", example = "PENDIENTE")
         EstadoPrecalculo estado
 ) {
+
+    public static RespuestaPrecalculoTransferencia desde(ResultadoPrecalculoTransferencia resultado) {
+        return new RespuestaPrecalculoTransferencia(
+                resultado.idPrecalculo(),
+                resultado.cuentaOrigen(),
+                resultado.cuentaDestino(),
+                resultado.nombreTitularDestino(),
+                resultado.monto(),
+                resultado.comision(),
+                resultado.totalDebitar(),
+                resultado.moneda(),
+                resultado.monedaDestino(),
+                resultado.tipoCambio(),
+                resultado.montoAcreditar(),
+                resultado.glosa(),
+                resultado.saldoDisponibleAntes(),
+                resultado.saldoProyectadoDespues(),
+                resultado.creadoEn(),
+                resultado.expiraEn(),
+                resultado.estado()
+        );
+    }
 }
 

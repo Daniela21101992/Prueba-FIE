@@ -1,5 +1,6 @@
 package com.banco.bst.transferencias.dominio.servicio;
 
+import com.banco.bst.transferencias.dominio.modelo.ConversionMoneda;
 import com.banco.bst.transferencias.dominio.modelo.Cuenta;
 import com.banco.bst.transferencias.dominio.modelo.Dinero;
 import com.banco.bst.transferencias.dominio.modelo.Moneda;
@@ -21,13 +22,23 @@ public class ServicioDominioTransferencia {
     private static final BigDecimal COMISION_FIJA_TERCEROS_USD = new BigDecimal("1.00");
 
     private final ValidadorTransferencia validador;
+    private final ServicioTipoCambio servicioTipoCambio;
 
     public ServicioDominioTransferencia() {
-        this(new ValidadorTransferencia());
+        this(new ValidadorTransferencia(), new ServicioTipoCambio());
     }
 
     public ServicioDominioTransferencia(ValidadorTransferencia validador) {
+        this(validador, new ServicioTipoCambio());
+    }
+
+    public ServicioDominioTransferencia(ValidadorTransferencia validador, ServicioTipoCambio servicioTipoCambio) {
         this.validador = validador;
+        this.servicioTipoCambio = servicioTipoCambio;
+    }
+
+    public ConversionMoneda calcularConversion(Dinero montoOrigen, Moneda monedaDestino) {
+        return servicioTipoCambio.convertir(montoOrigen, monedaDestino);
     }
 
     /**

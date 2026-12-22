@@ -10,9 +10,11 @@ import com.banco.bst.transferencias.dominio.excepcion.ReglaNegocioExcepcion;
 import com.banco.bst.transferencias.dominio.excepcion.TimeoutCoreBstExcepcion;
 import com.banco.bst.transferencias.dominio.modelo.EstadoTransferencia;
 import com.banco.bst.transferencias.dominio.modelo.Moneda;
+import com.banco.bst.transferencias.dominio.modelo.RegistroIdempotencia;
 import com.banco.bst.transferencias.dominio.servicio.ServicioDominioTransferencia;
 import com.banco.bst.transferencias.infraestructura.integracion.ClienteCoreBstSimulado;
 import com.banco.bst.transferencias.infraestructura.persistencia.RepositorioCuentaEnMemoria;
+import com.banco.bst.transferencias.infraestructura.persistencia.RepositorioIdempotenciaEnMemoria;
 import com.banco.bst.transferencias.infraestructura.persistencia.RepositorioPrecalculoEnMemoria;
 import com.banco.bst.transferencias.infraestructura.persistencia.RepositorioTransferenciaEnMemoria;
 import org.junit.jupiter.api.BeforeEach;
@@ -33,6 +35,7 @@ class ServicioConfirmarTransferenciaTest {
     private RepositorioCuentaEnMemoria repositorioCuenta;
     private RepositorioPrecalculoEnMemoria repositorioPrecalculo;
     private RepositorioTransferenciaEnMemoria repositorioTransferencia;
+    private RepositorioIdempotenciaEnMemoria repositorioIdempotencia;
     private ServicioDominioTransferencia servicioDominio;
     private ClienteCoreBstSimulado clienteCoreBst;
     private Instant fechaFija;
@@ -42,6 +45,7 @@ class ServicioConfirmarTransferenciaTest {
         repositorioCuenta = new RepositorioCuentaEnMemoria();
         repositorioPrecalculo = new RepositorioPrecalculoEnMemoria();
         repositorioTransferencia = new RepositorioTransferenciaEnMemoria();
+        repositorioIdempotencia = new RepositorioIdempotenciaEnMemoria();
         servicioDominio = new ServicioDominioTransferencia();
         clienteCoreBst = new ClienteCoreBstSimulado();
         fechaFija = Instant.parse("2026-12-17T15:00:00Z");
@@ -281,5 +285,80 @@ class ServicioConfirmarTransferenciaTest {
                 .isInstanceOf(ConflictoDominioExcepcion.class)
                 .extracting("codigoError")
                 .isEqualTo("CONFLICTO_CLAVE_IDEMPOTENCIA");
+    }
+
+    @Test
+    @DisplayName("Debe bloquear petición concurrente (409 OPERACION_EN_PROCESO) cuando la clave ya está reservada EN_PROCESO")
+    void debeBloquearConfirmacionConcurrenteEnProceso() {
+        Clock reloj = Clock.fixed(fechaFija, ZoneOffset.UTC);
+        ServicioPrecalcularTransferencia servicioPrecalculo = new ServicioPrecalcularTransferencia(
+                repositorioCuenta, repositorioPrecalculo, servicioDominio, reloj, Duration.ofMinutes(5)
+        );
+        ServicioConfirmarTransferencia servicioConfirmacion = new ServicioConfirmarTransferencia(
+                repositorioCuenta, repositorioPrecalculo, repositorioTransferencia, repositorioIdempotencia,
+                servicioDominio, clienteCoreBst, reloj, "123456", Duration.ofHours(24)
+        );
+
+        ResultadoPrecalculoTransferencia precalculo = servicioPrecalculo.precalcular(
+                new ComandoPrecalcularTransferencia(
+                        "CLI-001", "1001-0001-0001", "1001-0002-0001", new BigDecimal("500.00"), Moneda.BOB, "Pago doble clic"
+                )
+        );
+
+        // Simulamos que otro hilo acaba de reservar la clave en estado EN_PROCESO
+        repositorioIdempotencia.intentarReservar(
+                RegistroIdempotencia.iniciar(
+                        "clave-en-proceso-01", "CLI-001", precalculo.idPrecalculo(),
+                        fechaFija, fechaFija.plus(Duration.ofHours(24))
+                ),
+                fechaFija
+        );
+
+        assertThatThrownBy(() -> servicioConfirmacion.confirmar(new ComandoConfirmarTransferencia(
+                "CLI-001", precalculo.idPrecalculo(), "123456", "clave-en-proceso-01"
+        )))
+                .isInstanceOf(ConflictoDominioExcepcion.class)
+                .extracting("codigoError")
+                .isEqualTo("OPERACION_EN_PROCESO");
+
+        // El saldo no debió alterarse
+        assertThat(repositorioCuenta.buscarPorNumeroCuenta("1001-0001-0001").orElseThrow().getSaldo().getMonto())
+                .isEqualByComparingTo("25000.00");
+    }
+
+    @Test
+    @DisplayName("Debe liberar reserva EN_PROCESO tras error OTP para permitir reintento exitoso con la misma clave")
+    void debeLiberarReservaTrasOtpInvalidoYPermitirReintento() {
+        Clock reloj = Clock.fixed(fechaFija, ZoneOffset.UTC);
+        ServicioPrecalcularTransferencia servicioPrecalculo = new ServicioPrecalcularTransferencia(
+                repositorioCuenta, repositorioPrecalculo, servicioDominio, reloj, Duration.ofMinutes(5)
+        );
+        ServicioConfirmarTransferencia servicioConfirmacion = new ServicioConfirmarTransferencia(
+                repositorioCuenta, repositorioPrecalculo, repositorioTransferencia, repositorioIdempotencia,
+                servicioDominio, clienteCoreBst, reloj, "123456", Duration.ofHours(24)
+        );
+
+        ResultadoPrecalculoTransferencia precalculo = servicioPrecalculo.precalcular(
+                new ComandoPrecalcularTransferencia(
+                        "CLI-001", "1001-0001-0001", "1001-0002-0001", new BigDecimal("300.00"), Moneda.BOB, "Pago corregido"
+                )
+        );
+
+        // 1er intento con OTP incorrecto -> falla y libera la reserva
+        assertThatThrownBy(() -> servicioConfirmacion.confirmar(new ComandoConfirmarTransferencia(
+                "CLI-001", precalculo.idPrecalculo(), "000000", "clave-otp-reintento"
+        )))
+                .isInstanceOf(ReglaNegocioExcepcion.class)
+                .extracting("codigoError")
+                .isEqualTo("OTP_INVALIDO");
+
+        // 2do intento corrigiendo OTP con la MISMA clave -> éxito
+        ResultadoConfirmacionTransferencia ok = servicioConfirmacion.confirmar(new ComandoConfirmarTransferencia(
+                "CLI-001", precalculo.idPrecalculo(), "123456", "clave-otp-reintento"
+        ));
+
+        assertThat(ok.estado()).isEqualTo(EstadoTransferencia.COMPLETADA);
+        assertThat(ok.reintentoIdempotente()).isFalse();
+        assertThat(ok.saldoOrigenPosterior()).isEqualByComparingTo("24700.00");
     }
 }

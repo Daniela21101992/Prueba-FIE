@@ -3,6 +3,7 @@ package com.banco.bst.transferencias.dominio.servicio;
 import com.banco.bst.transferencias.dominio.excepcion.AutorizacionDominioExcepcion;
 import com.banco.bst.transferencias.dominio.excepcion.ConflictoDominioExcepcion;
 import com.banco.bst.transferencias.dominio.excepcion.ReglaNegocioExcepcion;
+import com.banco.bst.transferencias.dominio.modelo.ConversionMoneda;
 import com.banco.bst.transferencias.dominio.modelo.Cuenta;
 import com.banco.bst.transferencias.dominio.modelo.Dinero;
 import com.banco.bst.transferencias.dominio.modelo.EstadoCuenta;
@@ -125,8 +126,8 @@ class ServicioDominioTransferenciaTest {
     }
 
     @Test
-    @DisplayName("Debe rechazar cuando las monedas no coinciden")
-    void debeRechazarMonedasIncompatibles() {
+    @DisplayName("Debe rechazar cuando la moneda solicitada no coincide con la cuenta de origen")
+    void debeRechazarMonedaIncompatibleConCuentaOrigen() {
         Cuenta origen = cuentaActiva("1001-0001-0001", "CLI-001", Moneda.BOB, "10000.00");
         Cuenta destino = cuentaActiva("1001-0002-0002", "CLI-002", Moneda.USD, "1000.00");
 
@@ -134,12 +135,38 @@ class ServicioDominioTransferenciaTest {
                 "CLI-001",
                 origen,
                 destino,
-                Dinero.de(new BigDecimal("500.00"), Moneda.BOB),
+                Dinero.de(new BigDecimal("500.00"), Moneda.USD),
                 hoy
         ))
                 .isInstanceOf(ReglaNegocioExcepcion.class)
                 .extracting("codigoError")
                 .isEqualTo("MONEDA_INCOMPATIBLE");
+    }
+
+    @Test
+    @DisplayName("Conversión USD -> BOB debe aplicar tipo de cambio 6.86 y acreditar monto convertido")
+    void debeConvertirUsdABobConTipoCambioCompra() {
+        ConversionMoneda conversion = servicioDominio.calcularConversion(
+                Dinero.de(new BigDecimal("100.00"), Moneda.USD),
+                Moneda.BOB
+        );
+
+        assertThat(conversion.monedaDestino()).isEqualTo(Moneda.BOB);
+        assertThat(conversion.tipoCambio()).isEqualByComparingTo("6.86");
+        assertThat(conversion.montoAcreditar()).isEqualTo(Dinero.de(new BigDecimal("686.00"), Moneda.BOB));
+    }
+
+    @Test
+    @DisplayName("Conversión BOB -> USD debe aplicar tipo de cambio 6.96 y acreditar monto convertido")
+    void debeConvertirBobAUsdConTipoCambioVenta() {
+        ConversionMoneda conversion = servicioDominio.calcularConversion(
+                Dinero.de(new BigDecimal("696.00"), Moneda.BOB),
+                Moneda.USD
+        );
+
+        assertThat(conversion.monedaDestino()).isEqualTo(Moneda.USD);
+        assertThat(conversion.tipoCambio()).isEqualByComparingTo("6.96");
+        assertThat(conversion.montoAcreditar()).isEqualTo(Dinero.de(new BigDecimal("100.00"), Moneda.USD));
     }
 
     @Test

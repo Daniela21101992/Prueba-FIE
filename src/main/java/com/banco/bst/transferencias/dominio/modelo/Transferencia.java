@@ -1,5 +1,6 @@
 package com.banco.bst.transferencias.dominio.modelo;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.Objects;
 
@@ -19,6 +20,7 @@ public class Transferencia {
     private final Dinero monto;
     private final Dinero comision;
     private final Dinero totalDebitar;
+    private final ConversionMoneda conversion;
     private final String glosa;
     private final EstadoTransferencia estado;
     private final Instant ejecutadoEn;
@@ -41,6 +43,44 @@ public class Transferencia {
             Instant ejecutadoEn,
             Dinero saldoOrigenPosterior
     ) {
+        this(
+                idTransferencia,
+                numeroComprobante,
+                idPrecalculo,
+                claveIdempotencia,
+                idUsuarioSolicitante,
+                cuentaOrigen,
+                cuentaDestino,
+                nombreTitularDestino,
+                monto,
+                comision,
+                totalDebitar,
+                ConversionMoneda.sinConversion(monto),
+                glosa,
+                estado,
+                ejecutadoEn,
+                saldoOrigenPosterior
+        );
+    }
+
+    public Transferencia(
+            String idTransferencia,
+            String numeroComprobante,
+            String idPrecalculo,
+            String claveIdempotencia,
+            String idUsuarioSolicitante,
+            String cuentaOrigen,
+            String cuentaDestino,
+            String nombreTitularDestino,
+            Dinero monto,
+            Dinero comision,
+            Dinero totalDebitar,
+            ConversionMoneda conversion,
+            String glosa,
+            EstadoTransferencia estado,
+            Instant ejecutadoEn,
+            Dinero saldoOrigenPosterior
+    ) {
         this.idTransferencia = Objects.requireNonNull(idTransferencia);
         this.numeroComprobante = Objects.requireNonNull(numeroComprobante);
         this.idPrecalculo = Objects.requireNonNull(idPrecalculo);
@@ -52,6 +92,7 @@ public class Transferencia {
         this.monto = Objects.requireNonNull(monto);
         this.comision = Objects.requireNonNull(comision);
         this.totalDebitar = Objects.requireNonNull(totalDebitar);
+        this.conversion = Objects.requireNonNull(conversion);
         this.glosa = Objects.requireNonNull(glosa);
         this.estado = Objects.requireNonNull(estado);
         this.ejecutadoEn = Objects.requireNonNull(ejecutadoEn);
@@ -100,6 +141,22 @@ public class Transferencia {
 
     public Dinero getTotalDebitar() {
         return totalDebitar;
+    }
+
+    public ConversionMoneda getConversion() {
+        return conversion;
+    }
+
+    public BigDecimal getTipoCambio() {
+        return conversion.tipoCambio();
+    }
+
+    public Dinero getMontoAcreditar() {
+        return conversion.montoAcreditar();
+    }
+
+    public Moneda getMonedaDestino() {
+        return conversion.monedaDestino();
     }
 
     public String getGlosa() {

@@ -1,5 +1,5 @@
 server:
-  port: 8080
+  port: ${SERVER_PORT:8085}
   max-http-request-header-size: 64KB
 
 spring:
@@ -19,7 +19,11 @@ springdoc:
 bst:
   transferencias:
     vigencia-precalculo-minutos: 5
+    vigencia-idempotencia-horas: 24
     otp-valido-demo: "123456"
+    tipo-cambio:
+      compra-usd-bob: 6.86
+      venta-bob-usd: 6.96
 
 logging:
   level:

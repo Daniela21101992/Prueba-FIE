@@ -56,11 +56,10 @@ public class ValidadorTransferencia {
             );
         }
 
-        if (cuentaOrigen.getMoneda() != montoTransferencia.getMoneda()
-                || cuentaDestino.getMoneda() != montoTransferencia.getMoneda()) {
+        if (cuentaOrigen.getMoneda() != montoTransferencia.getMoneda()) {
             throw new ReglaNegocioExcepcion(
                     "MONEDA_INCOMPATIBLE",
-                    "La moneda solicitada debe coincidir con la cuenta de origen y la cuenta de destino."
+                    "La moneda solicitada debe coincidir con la cuenta de origen."
             );
         }
     }

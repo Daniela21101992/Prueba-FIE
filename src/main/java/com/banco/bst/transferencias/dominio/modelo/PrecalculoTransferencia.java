@@ -1,5 +1,6 @@
 package com.banco.bst.transferencias.dominio.modelo;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.Objects;
 
@@ -16,6 +17,7 @@ public class PrecalculoTransferencia {
     private final Dinero monto;
     private final Dinero comision;
     private final Dinero totalDebitar;
+    private final ConversionMoneda conversion;
     private final String glosa;
     private final Instant creadoEn;
     private final Instant expiraEn;
@@ -35,6 +37,38 @@ public class PrecalculoTransferencia {
             Instant expiraEn,
             EstadoPrecalculo estado
     ) {
+        this(
+                idPrecalculo,
+                idUsuarioSolicitante,
+                cuentaOrigen,
+                cuentaDestino,
+                nombreTitularDestino,
+                monto,
+                comision,
+                totalDebitar,
+                ConversionMoneda.sinConversion(monto),
+                glosa,
+                creadoEn,
+                expiraEn,
+                estado
+        );
+    }
+
+    public PrecalculoTransferencia(
+            String idPrecalculo,
+            String idUsuarioSolicitante,
+            String cuentaOrigen,
+            String cuentaDestino,
+            String nombreTitularDestino,
+            Dinero monto,
+            Dinero comision,
+            Dinero totalDebitar,
+            ConversionMoneda conversion,
+            String glosa,
+            Instant creadoEn,
+            Instant expiraEn,
+            EstadoPrecalculo estado
+    ) {
         this.idPrecalculo = Objects.requireNonNull(idPrecalculo);
         this.idUsuarioSolicitante = Objects.requireNonNull(idUsuarioSolicitante);
         this.cuentaOrigen = Objects.requireNonNull(cuentaOrigen);
@@ -43,6 +77,7 @@ public class PrecalculoTransferencia {
         this.monto = Objects.requireNonNull(monto);
         this.comision = Objects.requireNonNull(comision);
         this.totalDebitar = Objects.requireNonNull(totalDebitar);
+        this.conversion = Objects.requireNonNull(conversion);
         this.glosa = Objects.requireNonNull(glosa);
         this.creadoEn = Objects.requireNonNull(creadoEn);
         this.expiraEn = Objects.requireNonNull(expiraEn);
@@ -79,6 +114,22 @@ public class PrecalculoTransferencia {
 
     public Dinero getTotalDebitar() {
         return totalDebitar;
+    }
+
+    public ConversionMoneda getConversion() {
+        return conversion;
+    }
+
+    public BigDecimal getTipoCambio() {
+        return conversion.tipoCambio();
+    }
+
+    public Dinero getMontoAcreditar() {
+        return conversion.montoAcreditar();
+    }
+
+    public Moneda getMonedaDestino() {
+        return conversion.monedaDestino();
     }
 
     public String getGlosa() {

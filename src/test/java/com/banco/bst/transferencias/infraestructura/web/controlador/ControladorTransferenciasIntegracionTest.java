@@ -1,6 +1,8 @@
 package com.banco.bst.transferencias.infraestructura.web.controlador;
 
+import com.banco.bst.transferencias.infraestructura.integracion.ClienteCoreBstSimulado;
 import com.banco.bst.transferencias.infraestructura.persistencia.RepositorioCuentaEnMemoria;
+import com.banco.bst.transferencias.infraestructura.persistencia.RepositorioIdempotenciaEnMemoria;
 import com.banco.bst.transferencias.infraestructura.persistencia.RepositorioPrecalculoEnMemoria;
 import com.banco.bst.transferencias.infraestructura.persistencia.RepositorioTransferenciaEnMemoria;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -43,11 +45,19 @@ class ControladorTransferenciasIntegracionTest {
     @Autowired
     private RepositorioTransferenciaEnMemoria repositorioTransferencia;
 
+    @Autowired
+    private RepositorioIdempotenciaEnMemoria repositorioIdempotencia;
+
+    @Autowired
+    private ClienteCoreBstSimulado clienteCoreBstSimulado;
+
     @BeforeEach
     void reiniciarEstado() {
         repositorioCuenta.cargarCuentasDemo();
         repositorioPrecalculo.limpiar();
         repositorioTransferencia.limpiar();
+        repositorioIdempotencia.limpiar();
+        clienteCoreBstSimulado.limpiar();
     }
 
     @Test
@@ -72,6 +82,9 @@ class ControladorTransferenciasIntegracionTest {
                 .andExpect(jsonPath("$.idPrecalculo", notNullValue()))
                 .andExpect(jsonPath("$.comision").value(0.00))
                 .andExpect(jsonPath("$.totalDebitar").value(1500.00))
+                .andExpect(jsonPath("$.monedaDestino").value("BOB"))
+                .andExpect(jsonPath("$.tipoCambio").value(1.00))
+                .andExpect(jsonPath("$.montoAcreditar").value(1500.00))
                 .andExpect(jsonPath("$.saldoProyectadoDespues").value(23500.00))
                 .andReturn();
 
@@ -91,9 +104,14 @@ class ControladorTransferenciasIntegracionTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(cuerpoConfirmacion))
                 .andExpect(status().isOk())
+                .andExpect(header().string("Idempotency-Key", "idem-e2e-001"))
+                .andExpect(header().string("X-Reintento-Idempotente", "false"))
                 .andExpect(jsonPath("$.idTransferencia", notNullValue()))
                 .andExpect(jsonPath("$.numeroComprobante", notNullValue()))
                 .andExpect(jsonPath("$.estado").value("COMPLETADA"))
+                .andExpect(jsonPath("$.monedaDestino").value("BOB"))
+                .andExpect(jsonPath("$.tipoCambio").value(1.00))
+                .andExpect(jsonPath("$.montoAcreditar").value(1500.00))
                 .andExpect(jsonPath("$.saldoOrigenPosterior").value(23500.00))
                 .andExpect(jsonPath("$.reintentoIdempotente").value(false))
                 .andReturn();
@@ -108,6 +126,8 @@ class ControladorTransferenciasIntegracionTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(cuerpoConfirmacion))
                 .andExpect(status().isOk())
+                .andExpect(header().string("Idempotency-Key", "idem-e2e-001"))
+                .andExpect(header().string("X-Reintento-Idempotente", "true"))
                 .andExpect(jsonPath("$.idTransferencia").value(idTransferencia))
                 .andExpect(jsonPath("$.reintentoIdempotente").value(true))
                 .andExpect(jsonPath("$.saldoOrigenPosterior").value(23500.00));
@@ -310,6 +330,146 @@ class ControladorTransferenciasIntegracionTest {
                         .content(cuerpo))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.codigoError").value("ENCABEZADO_OBLIGATORIO_FALTANTE"));
+    }
+
+    @Test
+    @DisplayName("Transferencia multimoneda USD -> BOB: debe aplicar tipo de cambio 6.86 y acreditar 686.00 BOB")
+    void debeEjecutarTransferenciaConTipoCambioUsdABob() throws Exception {
+        // 1001-0001-0003 (CLI-001, USD, 3500.00) -> 1001-0002-0001 (CLI-002, BOB, 12000.00)
+        String cuerpoPrecalculo = """
+                {
+                  "cuentaOrigen": "1001-0001-0003",
+                  "cuentaDestino": "1001-0002-0001",
+                  "monto": 100.00,
+                  "moneda": "USD",
+                  "glosa": "Transferencia USD a BOB con tipo de cambio"
+                }
+                """;
+
+        MvcResult resultadoPrecalculo = mockMvc.perform(post("/api/v1/transferencias/precalculo")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer token-demo-cli-001")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(cuerpoPrecalculo))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.moneda").value("USD"))
+                .andExpect(jsonPath("$.monedaDestino").value("BOB"))
+                .andExpect(jsonPath("$.tipoCambio").value(6.86))
+                .andExpect(jsonPath("$.montoAcreditar").value(686.00))
+                .andExpect(jsonPath("$.totalDebitar").value(100.00))
+                .andExpect(jsonPath("$.saldoProyectadoDespues").value(3400.00))
+                .andReturn();
+
+        String idPrecalculo = objectMapper.readTree(resultadoPrecalculo.getResponse().getContentAsString())
+                .get("idPrecalculo").asText();
+
+        String cuerpoConfirmacion = """
+                {
+                  "idPrecalculo": "%s",
+                  "codigoOtp": "123456"
+                }
+                """.formatted(idPrecalculo);
+
+        mockMvc.perform(post("/api/v1/transferencias/confirmacion")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer token-demo-cli-001")
+                        .header("Idempotency-Key", "idem-fx-usd-bob-001")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(cuerpoConfirmacion))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.estado").value("COMPLETADA"))
+                .andExpect(jsonPath("$.moneda").value("USD"))
+                .andExpect(jsonPath("$.monedaDestino").value("BOB"))
+                .andExpect(jsonPath("$.tipoCambio").value(6.86))
+                .andExpect(jsonPath("$.montoAcreditar").value(686.00))
+                .andExpect(jsonPath("$.saldoOrigenPosterior").value(3400.00));
+
+        // Verificar que la cuenta destino en BOB incrementó exactamente en 686.00 (12000 + 686 = 12686)
+        mockMvc.perform(get("/api/v1/cuentas")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer token-demo-cli-002"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].numeroCuenta").value("1001-0002-0001"))
+                .andExpect(jsonPath("$[0].saldoDisponible").value(12686.00));
+    }
+
+    @Test
+    @DisplayName("Debe devolver 422 cuando Idempotency-Key tiene formato inválido o muy corto")
+    void debeDevolver422ConClaveIdempotenciaFormatoInvalido() throws Exception {
+        String cuerpo = """
+                {
+                  "idPrecalculo": "cualquier-id",
+                  "codigoOtp": "123456"
+                }
+                """;
+
+        mockMvc.perform(post("/api/v1/transferencias/confirmacion")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer token-demo-cli-001")
+                        .header("Idempotency-Key", "123")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(cuerpo))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.codigoError").value("CLAVE_IDEMPOTENCIA_INVALIDA"));
+    }
+
+    @Test
+    @DisplayName("Recuperación idempotente tras timeout transitorio (monto 9997): 1er intento 504 -> reintento misma clave 200 OK")
+    void debeRecuperarseTrasTimeoutTransitorioConMismaIdempotencyKey() throws Exception {
+        String cuerpoPrecalculo = """
+                {
+                  "cuentaOrigen": "1001-0001-0001",
+                  "cuentaDestino": "1001-0002-0001",
+                  "monto": 9997.00,
+                  "moneda": "BOB",
+                  "glosa": "Prueba recuperación idempotente 9997"
+                }
+                """;
+
+        MvcResult resultadoPrecalculo = mockMvc.perform(post("/api/v1/transferencias/precalculo")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer token-demo-cli-001")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(cuerpoPrecalculo))
+                .andExpect(status().isOk())
+                .andReturn();
+
+        String idPrecalculo = objectMapper.readTree(resultadoPrecalculo.getResponse().getContentAsString())
+                .get("idPrecalculo").asText();
+
+        String cuerpoConfirmacion = """
+                {
+                  "idPrecalculo": "%s",
+                  "codigoOtp": "123456"
+                }
+                """.formatted(idPrecalculo);
+
+        // 1er intento -> 504 Timeout (libera reserva EN_PROCESO sin debitar)
+        mockMvc.perform(post("/api/v1/transferencias/confirmacion")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer token-demo-cli-001")
+                        .header("Idempotency-Key", "idem-recup-9997")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(cuerpoConfirmacion))
+                .andExpect(status().isGatewayTimeout())
+                .andExpect(jsonPath("$.codigoError").value("TIMEOUT_CORE_BST"));
+
+        // 2do intento con la MISMA clave -> 200 OK y debita una sola vez (25000 - 9997 - 5 = 14998)
+        mockMvc.perform(post("/api/v1/transferencias/confirmacion")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer token-demo-cli-001")
+                        .header("Idempotency-Key", "idem-recup-9997")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(cuerpoConfirmacion))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Idempotency-Key", "idem-recup-9997"))
+                .andExpect(header().string("X-Reintento-Idempotente", "false"))
+                .andExpect(jsonPath("$.estado").value("COMPLETADA"))
+                .andExpect(jsonPath("$.saldoOrigenPosterior").value(14998.00));
+
+        // 3er intento (doble envío tras éxito) -> 200 OK idempotente sin volver a debitar
+        mockMvc.perform(post("/api/v1/transferencias/confirmacion")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer token-demo-cli-001")
+                        .header("Idempotency-Key", "idem-recup-9997")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(cuerpoConfirmacion))
+                .andExpect(status().isOk())
+                .andExpect(header().string("X-Reintento-Idempotente", "true"))
+                .andExpect(jsonPath("$.reintentoIdempotente").value(true))
+                .andExpect(jsonPath("$.saldoOrigenPosterior").value(14998.00));
     }
 
     @Test

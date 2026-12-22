@@ -4,6 +4,7 @@ import com.banco.bst.transferencias.aplicacion.dto.ComandoPrecalcularTransferenc
 import com.banco.bst.transferencias.aplicacion.dto.ResultadoPrecalculoTransferencia;
 import com.banco.bst.transferencias.aplicacion.puerto.CasoUsoPrecalcularTransferencia;
 import com.banco.bst.transferencias.dominio.excepcion.RecursoNoEncontradoExcepcion;
+import com.banco.bst.transferencias.dominio.modelo.ConversionMoneda;
 import com.banco.bst.transferencias.dominio.modelo.Cuenta;
 import com.banco.bst.transferencias.dominio.modelo.Dinero;
 import com.banco.bst.transferencias.dominio.modelo.EstadoPrecalculo;
@@ -71,6 +72,10 @@ public class ServicioPrecalcularTransferencia implements CasoUsoPrecalcularTrans
 
         Dinero totalDebitar = montoTransferencia.sumar(comision);
         Dinero saldoProyectadoDespues = cuentaOrigen.getSaldo().restar(totalDebitar);
+        ConversionMoneda conversion = servicioDominio.calcularConversion(
+                montoTransferencia,
+                cuentaDestino.getMoneda()
+        );
 
         PrecalculoTransferencia precalculo = new PrecalculoTransferencia(
                 UUID.randomUUID().toString(),
@@ -81,6 +86,7 @@ public class ServicioPrecalcularTransferencia implements CasoUsoPrecalcularTrans
                 montoTransferencia,
                 comision,
                 totalDebitar,
+                conversion,
                 comando.glosa().trim(),
                 ahora,
                 ahora.plus(vigenciaPrecalculo),
@@ -89,21 +95,10 @@ public class ServicioPrecalcularTransferencia implements CasoUsoPrecalcularTrans
 
         repositorioPrecalculo.guardar(precalculo);
 
-        return new ResultadoPrecalculoTransferencia(
-                precalculo.getIdPrecalculo(),
-                precalculo.getCuentaOrigen(),
-                precalculo.getCuentaDestino(),
-                precalculo.getNombreTitularDestino(),
-                precalculo.getMonto().getMonto(),
-                precalculo.getComision().getMonto(),
-                precalculo.getTotalDebitar().getMonto(),
-                precalculo.getMonto().getMoneda(),
-                precalculo.getGlosa(),
-                cuentaOrigen.getSaldo().getMonto(),
-                saldoProyectadoDespues.getMonto(),
-                precalculo.getCreadoEn(),
-                precalculo.getExpiraEn(),
-                precalculo.getEstado()
+        return ResultadoPrecalculoTransferencia.desde(
+                precalculo,
+                cuentaOrigen.getSaldo(),
+                saldoProyectadoDespues
         );
     }
 }
